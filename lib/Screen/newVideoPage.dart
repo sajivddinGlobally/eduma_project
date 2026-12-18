@@ -31,9 +31,11 @@ class _NewVideoPageState extends State<NewVideoPage> {
   void _initializePlayer() async {
     final box = await Hive.openBox('userBox');
     int savedPosition = box.get('pos_${widget.videoId}', defaultValue: 0);
+    final String cleanVideoId =
+        YoutubePlayer.convertUrlToId(widget.videoId) ?? widget.videoId;
 
     _controller = YoutubePlayerController(
-      initialVideoId: widget.videoId,
+      initialVideoId: cleanVideoId,
       flags: YoutubePlayerFlags(
         autoPlay: true,
         mute: false,
@@ -41,12 +43,16 @@ class _NewVideoPageState extends State<NewVideoPage> {
         disableDragSeek: false,
         loop: false,
         isLive: false,
-        forceHD: true,
+        forceHD: false,
         enableCaption: true,
         hideControls: false,
         controlsVisibleAtStart: true,
       ),
     )..addListener(_onPlayerStateChange);
+
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _onPlayerStateChange() {
@@ -68,9 +74,17 @@ class _NewVideoPageState extends State<NewVideoPage> {
   }
 
   void _seekRelative(int seconds) {
-    if (_controller == null) return;
+    if (_controller == null || !_isPlayerReady) return;
     final currentPosition = _controller!.value.position;
-    final newPosition = currentPosition + Duration(seconds: seconds);
+    final totalDuration = _controller!.metadata.duration;
+    var newPosition = currentPosition + Duration(seconds: seconds);
+
+    if (newPosition < Duration.zero) {
+      newPosition = Duration.zero;
+    } else if (totalDuration > Duration.zero && newPosition > totalDuration) {
+      newPosition = totalDuration;
+    }
+
     _controller!.seekTo(newPosition);
   }
 
