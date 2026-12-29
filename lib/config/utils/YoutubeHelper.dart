@@ -15,19 +15,21 @@ import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 /// english -> English captions, na ho to auto-translate karke English
 enum CourseCaptionMode { off, auto, english }
 
-/// Flutter aur YouTube player ke beech ka bridge.
+/// YouTube player ke captions, English, quality, zoom aur 10 second seek.
 ///
 /// youtube_player_flutter me caption track, English translation, quality aur
 /// zoom ke method nahi hain. Isliye usi ke webview me chhoti si script daal kar
 /// YouTube player ke apne functions call karte hain. Video wahi official
 /// YouTube player chalata hai, koi alag stream nahi nikalti.
-class CoursePlayerBridge {
-  CoursePlayerBridge(this._controller) {
+class YoutubeHelper {
+  YoutubeHelper(this._controller) {
     captionMode = ValueNotifier(_savedCaptionMode());
+    selectedQuality = ValueNotifier(_savedQuality());
     _controller.addListener(_onPlayerChange);
   }
 
   static const String _captionModeKey = 'player_caption_mode';
+  static const String _qualityKey = 'player_quality';
   static const double maxZoom = 4.0;
 
   final YoutubePlayerController _controller;
@@ -37,11 +39,14 @@ class CoursePlayerBridge {
   /// Is video me jo quality available hain (YouTube ke naam: hd720, large...).
   final ValueNotifier<List<String>> qualityLevels = ValueNotifier(const []);
 
-  /// User ne jo quality chuni hai.
-  final ValueNotifier<String> selectedQuality = ValueNotifier('auto');
+  /// User ne jo quality chuni hai. Agli video me bhi yahi lagti hai.
+  late final ValueNotifier<String> selectedQuality;
 
   /// YouTube abhi sach me jo quality chala raha hai.
   final ValueNotifier<String> playingQuality = ValueNotifier('');
+
+  /// Video ka asli ratio (width / height). Pata na ho to YouTube wala 16:9.
+  final ValueNotifier<double> videoRatio = ValueNotifier(16 / 9);
 
   final ValueNotifier<double> zoomScale = ValueNotifier(1.0);
 
@@ -50,13 +55,18 @@ class CoursePlayerBridge {
 
   final ValueNotifier<bool> controlsVisible = ValueNotifier(false);
 
+  /// Double tap ka indicator: +10, +20 ya -10... (0 = kuch nahi dikhana).
+  final ValueNotifier<int> seekFeedback = ValueNotifier(0);
+
   /// Player ke upar thodi der dikhne wala message.
   final ValueNotifier<String?> message = ValueNotifier(null);
 
   InAppWebViewController? _webView;
   Timer? _messageTimer;
+  Timer? _seekTimer;
+  Duration _seekTarget = Duration.zero;
   bool _scriptInstalled = false;
-  bool _startCaptionApplied = false;
+  bool _startSettingsApplied = false;
   bool _captionAskedByUser = false;
   bool _zoomSending = false;
   bool _zoomPending = false;
@@ -77,9 +87,13 @@ class CoursePlayerBridge {
       _run(_pageScript);
     }
 
-    if (_scriptInstalled && value.isPlaying && !_startCaptionApplied) {
-      _startCaptionApplied = true;
+    if (_scriptInstalled && value.isPlaying && !_startSettingsApplied) {
+      _startSettingsApplied = true;
+      refreshState();
       _sendCaptionMode();
+      if (selectedQuality.value != 'auto') {
+        _command('quality', selectedQuality.value);
+      }
     }
 
     controlsVisible.value = value.isControlsVisible;
@@ -104,7 +118,7 @@ class CoursePlayerBridge {
         ),
       );
     } catch (e) {
-      log('CoursePlayerBridge script error: $e');
+      log('YoutubeHelper script error: $e');
     }
   }
 
@@ -120,9 +134,15 @@ class CoursePlayerBridge {
     if (quality is String && quality.isNotEmpty) {
       playingQuality.value = quality;
     }
+    final ratio = state['ratio'];
+    if (ratio is num && ratio > 0) {
+      // 426x240 jaise size me ratio thoda idhar udhar hota hai, use 16:9 hi mano.
+      final isWide = (ratio - 16 / 9).abs() < 0.05;
+      videoRatio.value = isWide ? 16 / 9 : ratio.toDouble();
+    }
     if (state['captionResult'] == 'none' && _captionAskedByUser) {
       _captionAskedByUser = false;
-      showMessage('No captions available for this video');
+      showMessage('No captions available');
     }
   }
 
@@ -137,7 +157,7 @@ class CoursePlayerBridge {
     );
   }
 
-  /// Translate button: English on/off.
+  /// English button: captions English me on/off.
   void toggleEnglish() {
     _setCaptionMode(
       captionMode.value == CourseCaptionMode.english
@@ -160,7 +180,7 @@ class CoursePlayerBridge {
         showMessage('Auto captions on');
         break;
       case CourseCaptionMode.english:
-        showMessage('English translation on');
+        showMessage('Captions in English');
         break;
     }
     _sendCaptionMode();
@@ -181,10 +201,44 @@ class CoursePlayerBridge {
 
   void setQuality(String quality) {
     selectedQuality.value = quality;
+    if (Hive.isBoxOpen('userBox')) {
+      Hive.box('userBox').put(_qualityKey, quality);
+    }
     _command('quality', quality);
   }
 
+  static String _savedQuality() {
+    if (!Hive.isBoxOpen('userBox')) return 'auto';
+    final saved = Hive.box('userBox').get(_qualityKey);
+    return qualityLabels.containsKey(saved) ? saved as String : 'auto';
+  }
+
   void refreshState() => _command('state', '');
+
+  // ---------------- Double tap seek ----------------
+
+  /// YouTube jaisa: baar baar double tap karne par 10, 20, 30... judta hai.
+  void seekRelative(int seconds) {
+    final value = _controller.value;
+    if (_disposed || !value.isReady) return;
+
+    final continuing = _seekTimer?.isActive ?? false;
+    final duration = value.metaData.duration;
+    var target =
+        (continuing ? _seekTarget : value.position) +
+        Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    if (duration > Duration.zero && target > duration) target = duration;
+    _seekTarget = target;
+    _controller.seekTo(target);
+
+    final sameSide = continuing && seekFeedback.value.sign == seconds.sign;
+    seekFeedback.value = sameSide ? seekFeedback.value + seconds : seconds;
+    _seekTimer?.cancel();
+    _seekTimer = Timer(const Duration(milliseconds: 800), () {
+      seekFeedback.value = 0;
+    });
+  }
 
   // ---------------- Zoom ----------------
 
@@ -257,7 +311,7 @@ class CoursePlayerBridge {
     try {
       await _webView?.evaluateJavascript(source: source);
     } catch (e) {
-      log('CoursePlayerBridge js error: $e');
+      log('YoutubeHelper js error: $e');
     }
   }
 
@@ -265,10 +319,13 @@ class CoursePlayerBridge {
     _disposed = true;
     _controller.removeListener(_onPlayerChange);
     _messageTimer?.cancel();
+    _seekTimer?.cancel();
+    seekFeedback.dispose();
     captionMode.dispose();
     qualityLevels.dispose();
     selectedQuality.dispose();
     playingQuality.dispose();
+    videoRatio.dispose();
     zoomScale.dispose();
     controlsVisible.dispose();
     message.dispose();
@@ -291,7 +348,9 @@ class CoursePlayerBridge {
     }
 
     function sendState() {
+      var video = document.querySelector('video');
       send({
+        ratio: video && video.videoHeight ? video.videoWidth / video.videoHeight : 0,
         levels: call('getAvailableQualityLevels') || [],
         quality: call('getPlaybackQuality') || '',
         captionResult: captionResult
@@ -349,11 +408,28 @@ class CoursePlayerBridge {
       })();
     }
 
+    var ORDER = ['highres', 'hd2880', 'hd2160', 'hd1440', 'hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'];
+    var qualityTimer = null;
+
+    // Chuni hui quality is video me na ho to usse neeche wali sabse achhi lagti hai.
+    function bestMatch(quality, levels) {
+      var available = ORDER.filter(function (q) { return levels.indexOf(q) >= 0; });
+      var lower = available.filter(function (q) { return ORDER.indexOf(q) >= ORDER.indexOf(quality); });
+      return lower[0] || available[available.length - 1];
+    }
+
     function setQuality(quality) {
-      call('setPlaybackQualityRange', quality, quality);
-      call('setPlaybackQuality', quality);
-      setTimeout(sendState, 1000);
-      setTimeout(sendState, 4000);
+      clearTimeout(qualityTimer);
+      var tries = 0;
+      (function attempt() {
+        var target = quality === 'auto' ? 'auto' : bestMatch(quality, call('getAvailableQualityLevels') || []);
+        if (!target && ++tries < 20) { qualityTimer = setTimeout(attempt, 500); return; }
+        if (!target) return;
+        call('setPlaybackQualityRange', target, target);
+        call('setPlaybackQuality', target);
+        setTimeout(sendState, 1000);
+        setTimeout(sendState, 4000);
+      })();
     }
 
     return function (command) {
@@ -377,6 +453,10 @@ class CoursePlayerBridge {
     },
     function (state) { window.parent.postMessage('course:state:' + JSON.stringify(state), '*'); }
   );
+  // Video ka size pata chalte hi ya badalte hi Flutter ko batao.
+  ['loadedmetadata', 'resize'].forEach(function (name) {
+    document.addEventListener(name, function () { run({ action: 'state' }); }, true);
+  });
   window.addEventListener('message', function (e) {
     if (e.source !== window.parent || typeof e.data !== 'string') return;
     if (e.data.indexOf('course:command:') !== 0) return;
@@ -404,18 +484,40 @@ class CoursePlayerBridge {
     else if (e.data.indexOf('course:state:') === 0) toFlutter(JSON.parse(e.data.slice(13)));
   });
 
+  var view = { scale: 1, x: 0, y: 0 }, hd = false;
+
+  // YouTube player ke size ke hisaab se bhi quality chunta hai. User HD chune to
+  // player ko andar se 1080p ke size ka banate hain aur screen par fit karte hain.
+  function renderRatio() {
+    if (!hd) return 1;
+    return Math.min(3, Math.max(1, 1080 / (window.innerHeight * (window.devicePixelRatio || 1))));
+  }
+
+  function layout() {
+    var f = frame(), w = window.innerWidth, h = window.innerHeight;
+    if (!f || !w || !h) return;
+    var ratio = renderRatio(), plain = ratio === 1 && view.scale === 1;
+    var width = ratio === 1 ? '' : w * ratio + 'px', height = ratio === 1 ? '' : h * ratio + 'px';
+    if (f.style.width !== width) f.style.width = width;
+    if (f.style.height !== height) f.style.height = height;
+    var left = (w - w * view.scale) / 2 + view.x / 100 * w;
+    var top = (h - h * view.scale) / 2 + view.y / 100 * h;
+    f.style.transformOrigin = '0 0';
+    f.style.willChange = plain ? '' : 'transform';
+    f.style.transform = plain ? '' : 'translate(' + left + 'px,' + top + 'px) scale(' + view.scale / ratio + ')';
+  }
+  window.addEventListener('resize', layout);
+
   window.coursePlayer = {
     command: function (command) {
       var f = frame();
+      if (command.action === 'quality') { hd = /^h/.test(command.value); layout(); }
       if (f && f.contentWindow) f.contentWindow.postMessage('course:command:' + JSON.stringify(command), '*');
       if (!frameReady) setTimeout(function () { if (!frameReady) runHere(command); }, 700);
     },
     zoom: function (scale, x, y) {
-      var f = frame();
-      if (!f) return;
-      f.style.transformOrigin = '50% 50%';
-      f.style.willChange = scale > 1 ? 'transform' : '';
-      f.style.transform = scale > 1 ? 'translate(' + x + '%,' + y + '%) scale(' + scale + ')' : '';
+      view = { scale: scale, x: x, y: y };
+      layout();
     }
   };
 })();

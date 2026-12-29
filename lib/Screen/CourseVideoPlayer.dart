@@ -1,6 +1,4 @@
-import 'package:eduma_app/config/utils/CoursePlayerBridge.dart'
-    hide CoursePlayerBridge, CourseCaptionMode;
-import 'package:eduma_app/config/utils/coursePlayerBridge.dart';
+import 'package:eduma_app/config/utils/YoutubeHelper.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -12,24 +10,28 @@ import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 /// YoutubePlayer ko extend isliye kiya hai kyunki fullscreen me
 /// YoutubePlayerBuilder sirf `player` dikhata hai. Isse button aur zoom
 /// portrait aur fullscreen dono me chalte hain.
-class CoursePlayer extends YoutubePlayer {
-  const CoursePlayer({
+class CourseVideoPlayer extends YoutubePlayer {
+  const CourseVideoPlayer({
     super.key,
     required super.controller,
-    required this.bridge,
+    required this.helper,
+    this.mini = false,
     super.showVideoProgressIndicator,
     super.progressColors,
     super.onReady,
   });
 
-  final CoursePlayerBridge bridge;
+  final YoutubeHelper helper;
+
+  /// Mini player me bade button, double tap aur zoom nahi chahiye.
+  final bool mini;
 
   @override
-  State<YoutubePlayer> createState() => _CoursePlayerState();
+  State<YoutubePlayer> createState() => _CourseVideoPlayerState();
 }
 
-class _CoursePlayerState extends State<YoutubePlayer> {
-  CoursePlayerBridge get _bridge => (widget as CoursePlayer).bridge;
+class _CourseVideoPlayerState extends State<YoutubePlayer> {
+  YoutubeHelper get _helper => (widget as CourseVideoPlayer).helper;
 
   double _startScale = 1;
   Offset _startOffset = Offset.zero;
@@ -37,6 +39,7 @@ class _CoursePlayerState extends State<YoutubePlayer> {
 
   @override
   Widget build(BuildContext context) {
+    final mini = (widget as CourseVideoPlayer).mini;
     return Stack(
       fit: StackFit.passthrough,
       children: [
@@ -46,15 +49,21 @@ class _CoursePlayerState extends State<YoutubePlayer> {
           progressColors: widget.progressColors,
           onReady: widget.onReady,
           thumbnail: _buildThumbnail(),
-          topActions: [const Spacer(), _buildButtons()],
+          topActions: mini
+              ? const [SizedBox.shrink()]
+              : [const Spacer(), _buildButtons()],
+          bottomActions: mini ? const [SizedBox.shrink()] : null,
         ),
-        Positioned.fill(
-          child: LayoutBuilder(
-            builder: (context, constraints) =>
-                _buildZoomLayer(constraints.biggest),
+        if (!mini) ...[
+          Positioned.fill(child: _buildDoubleTapLayer()),
+          Positioned.fill(
+            child: LayoutBuilder(
+              builder: (context, constraints) =>
+                  _buildZoomLayer(constraints.biggest),
+            ),
           ),
-        ),
-        Positioned.fill(child: _buildMessage()),
+          Positioned.fill(child: _buildMessage()),
+        ],
       ],
     );
   }
@@ -64,7 +73,7 @@ class _CoursePlayerState extends State<YoutubePlayer> {
   Widget _buildThumbnail() {
     final videoId = widget.controller.initialVideoId;
     return ValueListenableBuilder<double>(
-      valueListenable: _bridge.zoomScale,
+      valueListenable: _helper.zoomScale,
       builder: (context, scale, child) =>
           scale > 1 ? const SizedBox.shrink() : child!,
       child: Image.network(
@@ -83,7 +92,7 @@ class _CoursePlayerState extends State<YoutubePlayer> {
 
   Widget _buildButtons() {
     return ValueListenableBuilder<bool>(
-      valueListenable: _bridge.controlsVisible,
+      valueListenable: _helper.controlsVisible,
       // Controls chhupe hon to button bhi tap na lein.
       builder: (context, visible, child) =>
           IgnorePointer(ignoring: !visible, child: child),
@@ -91,23 +100,19 @@ class _CoursePlayerState extends State<YoutubePlayer> {
         mainAxisSize: MainAxisSize.min,
         children: [
           ValueListenableBuilder<CourseCaptionMode>(
-            valueListenable: _bridge.captionMode,
+            valueListenable: _helper.captionMode,
             builder: (context, mode, _) => Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                _englishButton(mode == CourseCaptionMode.english),
+                const SizedBox(width: 4),
                 _button(
                   icon: mode == CourseCaptionMode.off
                       ? Icons.closed_caption_off
                       : Icons.closed_caption,
                   tooltip: 'Captions',
                   active: mode != CourseCaptionMode.off,
-                  onTap: _bridge.toggleCaptions,
-                ),
-                _button(
-                  icon: Icons.translate,
-                  tooltip: 'Translate to English',
-                  active: mode == CourseCaptionMode.english,
-                  onTap: _bridge.toggleEnglish,
+                  onTap: _helper.toggleCaptions,
                 ),
               ],
             ),
@@ -118,12 +123,12 @@ class _CoursePlayerState extends State<YoutubePlayer> {
             onTap: _openQualitySheet,
           ),
           ValueListenableBuilder<double>(
-            valueListenable: _bridge.zoomScale,
+            valueListenable: _helper.zoomScale,
             builder: (context, scale, _) => _button(
               icon: Icons.zoom_in,
               tooltip: 'Zoom',
               active: scale > 1,
-              onTap: _bridge.nextZoomStep,
+              onTap: _helper.nextZoomStep,
             ),
           ),
         ],
@@ -140,14 +145,129 @@ class _CoursePlayerState extends State<YoutubePlayer> {
     return IconButton(
       onPressed: onTap,
       tooltip: tooltip,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
       icon: Icon(icon, size: 24, color: active ? Colors.red : Colors.white),
+    );
+  }
+
+  /// "English" likha hua button. Red = captions English me aa rahe hain.
+  Widget _englishButton(bool active) {
+    return Tooltip(
+      message: 'Show captions in English',
+      child: InkWell(
+        onTap: _helper.toggleEnglish,
+        borderRadius: BorderRadius.circular(20),
+        child: SizedBox(
+          height: 40,
+          child: Center(
+            widthFactor: 1,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: active ? Colors.red : Colors.black45,
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: active ? Colors.red : Colors.white),
+              ),
+              child: Text(
+                'English',
+                style: GoogleFonts.inter(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ---------------- Double tap: 10 second aage / peeche ----------------
+
+  /// Player ke andar hai isliye portrait aur fullscreen dono me chalta hai.
+  Widget _buildDoubleTapLayer() {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _helper.controlsVisible,
+            // Upar ke buttons aur neeche ki seek bar ko chhod dete hain.
+            builder: (context, visible, child) => Padding(
+              padding: visible
+                  ? const EdgeInsets.only(top: 56, bottom: 48)
+                  : EdgeInsets.zero,
+              child: child,
+            ),
+            child: Row(
+              children: [
+                Expanded(flex: 2, child: _doubleTapArea(-10)),
+                const Spacer(),
+                Expanded(flex: 2, child: _doubleTapArea(10)),
+              ],
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _helper.seekFeedback,
+              builder: (context, seconds, _) => seconds == 0
+                  ? const SizedBox.shrink()
+                  : _seekIndicator(seconds),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _doubleTapArea(int seconds) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onDoubleTap: () => _helper.seekRelative(seconds),
+    );
+  }
+
+  Widget _seekIndicator(int seconds) {
+    final forward = seconds > 0;
+    return Align(
+      alignment: forward ? Alignment.centerRight : Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: 0.36,
+        heightFactor: 1,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.white24,
+            borderRadius: forward
+                ? const BorderRadius.horizontal(left: Radius.circular(200))
+                : const BorderRadius.horizontal(right: Radius.circular(200)),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                forward ? Icons.fast_forward : Icons.fast_rewind,
+                color: Colors.white,
+                size: 28,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${seconds.abs()} seconds',
+                style: GoogleFonts.inter(color: Colors.white, fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
   // ---------------- Quality ----------------
 
   void _openQualitySheet() {
-    _bridge.refreshState();
+    _helper.refreshState();
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -159,7 +279,7 @@ class _CoursePlayerState extends State<YoutubePlayer> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (_) => _QualitySheet(bridge: _bridge),
+      builder: (_) => _QualitySheet(helper: _helper),
     );
   }
 
@@ -188,53 +308,56 @@ class _CoursePlayerState extends State<YoutubePlayer> {
   /// Zoom hone par ek ungli se video khiskta hai. Seek bar wali jagah chhod
   /// dete hain taaki seek bar pehle jaisa chale.
   bool _canPan(Offset position, Size size) {
-    if (_bridge.zoomScale.value <= 1) return false;
+    if (_helper.zoomScale.value <= 1) return false;
     final onSeekBar =
-        _bridge.controlsVisible.value && position.dy > size.height - 48;
+        _helper.controlsVisible.value && position.dy > size.height - 48;
     return !onSeekBar;
   }
 
   void _onZoomStart(ScaleStartDetails details) {
-    _startScale = _bridge.zoomScale.value;
-    _startOffset = _bridge.zoomOffset;
+    _startScale = _helper.zoomScale.value;
+    _startOffset = _helper.zoomOffset;
     _startFocal = details.localFocalPoint;
   }
 
   void _onZoomUpdate(ScaleUpdateDetails details, Size size) {
     if (size.isEmpty) return;
     final scale = (_startScale * details.scale)
-        .clamp(1.0, CoursePlayerBridge.maxZoom)
+        .clamp(1.0, YoutubeHelper.maxZoom)
         .toDouble();
 
     // Ungliyon ke neeche ka point wahi rahe, uske hisaab se pan nikalte hain.
     Offset fromCenter(Offset point) =>
         Offset(point.dx / size.width - 0.5, point.dy / size.height - 0.5);
     final point = (fromCenter(_startFocal) - _startOffset) / _startScale;
-    _bridge.setZoom(scale, fromCenter(details.localFocalPoint) - point * scale);
-    if (details.pointerCount > 1) _bridge.showZoomMessage();
+    _helper.setZoom(scale, fromCenter(details.localFocalPoint) - point * scale);
+    if (details.pointerCount > 1) _helper.showZoomMessage();
   }
 
   void _onZoomEnd(ScaleEndDetails details) {
-    if (_bridge.zoomScale.value < 1.05) _bridge.setZoom(1, Offset.zero);
+    if (_helper.zoomScale.value < 1.05) _helper.setZoom(1, Offset.zero);
   }
 
   Widget _buildMessage() {
     return IgnorePointer(
       child: ValueListenableBuilder<String?>(
-        valueListenable: _bridge.message,
+        valueListenable: _helper.message,
         builder: (context, text, _) {
           if (text == null) return const SizedBox.shrink();
+          // Upar left me, taaki pause button aur baaki buttons par na aaye.
           return Align(
-            alignment: const Alignment(0, -0.5),
+            alignment: Alignment.topLeft,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              margin: const EdgeInsets.only(left: 8, top: 12),
+              constraints: const BoxConstraints(maxWidth: 130),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: Colors.black87,
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Text(
                 text,
-                style: GoogleFonts.inter(color: Colors.white, fontSize: 13),
+                style: GoogleFonts.inter(color: Colors.white, fontSize: 11),
               ),
             ),
           );
@@ -246,28 +369,31 @@ class _CoursePlayerState extends State<YoutubePlayer> {
 
 /// YouTube jaisi quality list.
 class _QualitySheet extends StatelessWidget {
-  const _QualitySheet({required this.bridge});
+  const _QualitySheet({required this.helper});
 
-  final CoursePlayerBridge bridge;
+  final YoutubeHelper helper;
+
+  static bool _isFullHd(String quality) =>
+      quality == 'highres' || (quality.startsWith('hd') && quality != 'hd720');
 
   String _label(String quality) =>
-      CoursePlayerBridge.qualityLabels[quality] ?? quality;
+      YoutubeHelper.qualityLabels[quality] ?? quality;
 
   @override
   Widget build(BuildContext context) {
     return SafeArea(
       child: ListenableBuilder(
         listenable: Listenable.merge([
-          bridge.qualityLevels,
-          bridge.selectedQuality,
-          bridge.playingQuality,
+          helper.qualityLevels,
+          helper.selectedQuality,
+          helper.playingQuality,
         ]),
         builder: (context, _) {
-          final playing = bridge.playingQuality.value;
-          final selected = bridge.selectedQuality.value;
+          final playing = helper.playingQuality.value;
+          final selected = helper.selectedQuality.value;
           final levels = [
             'auto',
-            ...bridge.qualityLevels.value.where((level) => level != 'auto'),
+            ...helper.qualityLevels.value.where((level) => level != 'auto'),
           ];
           return ListView(
             shrinkWrap: true,
@@ -300,9 +426,17 @@ class _QualitySheet extends StatelessWidget {
                     style: GoogleFonts.inter(fontSize: 14, color: Colors.black),
                   ),
                   onTap: () {
-                    bridge.setQuality(level);
+                    helper.setQuality(level);
                     Navigator.pop(context);
                   },
+                ),
+              if (levels.length > 1 && !levels.any(_isFullHd))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Text(
+                    'Highest quality available for this video: ${_label(levels[1])}',
+                    style: GoogleFonts.inter(fontSize: 13, color: Colors.grey),
+                  ),
                 ),
               if (levels.length == 1)
                 Padding(
