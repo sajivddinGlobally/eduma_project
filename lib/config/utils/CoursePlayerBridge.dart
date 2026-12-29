@@ -1,0 +1,438 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:developer';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'
+    show InAppWebViewController, UserScript, UserScriptInjectionTime;
+import 'package:hive/hive.dart';
+import 'package:youtube_player_flutter/youtube_player_flutter.dart';
+
+/// Caption ke 3 mode:
+/// off     -> captions band
+/// auto    -> video ki apni language ke captions (YouTube auto captions bhi)
+/// english -> English captions, na ho to auto-translate karke English
+enum CourseCaptionMode { off, auto, english }
+
+/// Flutter aur YouTube player ke beech ka bridge.
+///
+/// youtube_player_flutter me caption track, English translation, quality aur
+/// zoom ke method nahi hain. Isliye usi ke webview me chhoti si script daal kar
+/// YouTube player ke apne functions call karte hain. Video wahi official
+/// YouTube player chalata hai, koi alag stream nahi nikalti.
+class CoursePlayerBridge {
+  CoursePlayerBridge(this._controller) {
+    captionMode = ValueNotifier(_savedCaptionMode());
+    _controller.addListener(_onPlayerChange);
+  }
+
+  static const String _captionModeKey = 'player_caption_mode';
+  static const double maxZoom = 4.0;
+
+  final YoutubePlayerController _controller;
+
+  late final ValueNotifier<CourseCaptionMode> captionMode;
+
+  /// Is video me jo quality available hain (YouTube ke naam: hd720, large...).
+  final ValueNotifier<List<String>> qualityLevels = ValueNotifier(const []);
+
+  /// User ne jo quality chuni hai.
+  final ValueNotifier<String> selectedQuality = ValueNotifier('auto');
+
+  /// YouTube abhi sach me jo quality chala raha hai.
+  final ValueNotifier<String> playingQuality = ValueNotifier('');
+
+  final ValueNotifier<double> zoomScale = ValueNotifier(1.0);
+
+  /// Zoom ka pan, player ke size ke hisse me (0.5 = aadhi width/height).
+  Offset zoomOffset = Offset.zero;
+
+  final ValueNotifier<bool> controlsVisible = ValueNotifier(false);
+
+  /// Player ke upar thodi der dikhne wala message.
+  final ValueNotifier<String?> message = ValueNotifier(null);
+
+  InAppWebViewController? _webView;
+  Timer? _messageTimer;
+  bool _scriptInstalled = false;
+  bool _startCaptionApplied = false;
+  bool _captionAskedByUser = false;
+  bool _zoomSending = false;
+  bool _zoomPending = false;
+  bool _disposed = false;
+
+  void _onPlayerChange() {
+    if (_disposed) return;
+    final value = _controller.value;
+
+    final webView = value.webViewController;
+    if (webView != null && _webView == null) {
+      _webView = webView;
+      _prepareWebView(webView);
+    }
+
+    if (value.isReady && !_scriptInstalled) {
+      _scriptInstalled = true;
+      _run(_pageScript);
+    }
+
+    if (_scriptInstalled && value.isPlaying && !_startCaptionApplied) {
+      _startCaptionApplied = true;
+      _sendCaptionMode();
+    }
+
+    controlsVisible.value = value.isControlsVisible;
+  }
+
+  Future<void> _prepareWebView(InAppWebViewController webView) async {
+    webView.addJavaScriptHandler(
+      handlerName: 'CoursePlayerState',
+      callback: _onStateFromPlayer,
+    );
+    try {
+      // YouTube iframe load hone se pehle uske andar script lagani hai.
+      await webView.addUserScript(
+        userScript: UserScript(
+          source: _frameScript,
+          injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+          forMainFrameOnly: false,
+          allowedOriginRules: {
+            'https://www.youtube.com',
+            'https://www.youtube-nocookie.com',
+          },
+        ),
+      );
+    } catch (e) {
+      log('CoursePlayerBridge script error: $e');
+    }
+  }
+
+  void _onStateFromPlayer(List<dynamic> args) {
+    if (_disposed || args.isEmpty || args.first is! Map) return;
+    final state = args.first as Map;
+
+    final levels = state['levels'];
+    if (levels is List && levels.isNotEmpty) {
+      qualityLevels.value = levels.map((e) => e.toString()).toList();
+    }
+    final quality = state['quality'];
+    if (quality is String && quality.isNotEmpty) {
+      playingQuality.value = quality;
+    }
+    if (state['captionResult'] == 'none' && _captionAskedByUser) {
+      _captionAskedByUser = false;
+      showMessage('No captions available for this video');
+    }
+  }
+
+  // ---------------- Captions + English translation ----------------
+
+  /// CC button: captions on/off.
+  void toggleCaptions() {
+    _setCaptionMode(
+      captionMode.value == CourseCaptionMode.off
+          ? CourseCaptionMode.auto
+          : CourseCaptionMode.off,
+    );
+  }
+
+  /// Translate button: English on/off.
+  void toggleEnglish() {
+    _setCaptionMode(
+      captionMode.value == CourseCaptionMode.english
+          ? CourseCaptionMode.auto
+          : CourseCaptionMode.english,
+    );
+  }
+
+  void _setCaptionMode(CourseCaptionMode mode) {
+    captionMode.value = mode;
+    _captionAskedByUser = mode != CourseCaptionMode.off;
+    if (Hive.isBoxOpen('userBox')) {
+      Hive.box('userBox').put(_captionModeKey, mode.name);
+    }
+    switch (mode) {
+      case CourseCaptionMode.off:
+        showMessage('Captions off');
+        break;
+      case CourseCaptionMode.auto:
+        showMessage('Auto captions on');
+        break;
+      case CourseCaptionMode.english:
+        showMessage('English translation on');
+        break;
+    }
+    _sendCaptionMode();
+  }
+
+  void _sendCaptionMode() => _command('caption', captionMode.value.name);
+
+  static CourseCaptionMode _savedCaptionMode() {
+    if (!Hive.isBoxOpen('userBox')) return CourseCaptionMode.auto;
+    final saved = Hive.box('userBox').get(_captionModeKey);
+    return CourseCaptionMode.values.firstWhere(
+      (mode) => mode.name == saved,
+      orElse: () => CourseCaptionMode.auto,
+    );
+  }
+
+  // ---------------- Quality ----------------
+
+  void setQuality(String quality) {
+    selectedQuality.value = quality;
+    _command('quality', quality);
+  }
+
+  void refreshState() => _command('state', '');
+
+  // ---------------- Zoom ----------------
+
+  void setZoom(double scale, Offset offset) {
+    if (_disposed || !_scriptInstalled) return;
+    final newScale = scale.clamp(1.0, maxZoom).toDouble();
+    // Video ke bahar ka kaala hissa na dikhe, isliye pan ki limit.
+    final limit = (newScale - 1) / 2;
+    zoomOffset = Offset(
+      offset.dx.clamp(-limit, limit).toDouble(),
+      offset.dy.clamp(-limit, limit).toDouble(),
+    );
+    zoomScale.value = newScale;
+    _sendZoom();
+  }
+
+  /// Zoom button: 1x -> 1.5x -> 2x -> 3x -> 1x
+  void nextZoomStep() {
+    const steps = [1.5, 2.0, 3.0];
+    final current = zoomScale.value;
+    final next = steps.firstWhere(
+      (step) => step > current + 0.05,
+      orElse: () => 1.0,
+    );
+    setZoom(next, zoomOffset * (next / current));
+    showZoomMessage();
+  }
+
+  void showZoomMessage() =>
+      showMessage('Zoom ${zoomScale.value.toStringAsFixed(1)}x');
+
+  /// Ek time par ek hi call jati hai, beech wali positions skip hoti hain.
+  /// Isse ungli tez chalane par bhi video nahi atakta.
+  Future<void> _sendZoom() async {
+    if (_zoomSending) {
+      _zoomPending = true;
+      return;
+    }
+    _zoomSending = true;
+    do {
+      _zoomPending = false;
+      final x = (zoomOffset.dx * 100).toStringAsFixed(3);
+      final y = (zoomOffset.dy * 100).toStringAsFixed(3);
+      final scale = zoomScale.value.toStringAsFixed(4);
+      await _run(
+        'window.coursePlayer && window.coursePlayer.zoom($scale, $x, $y);',
+      );
+    } while (_zoomPending && !_disposed);
+    _zoomSending = false;
+  }
+
+  // ---------------- Common ----------------
+
+  void showMessage(String text) {
+    if (_disposed) return;
+    _messageTimer?.cancel();
+    message.value = text;
+    _messageTimer = Timer(const Duration(milliseconds: 1800), () {
+      message.value = null;
+    });
+  }
+
+  void _command(String action, String value) {
+    final command = jsonEncode({'action': action, 'value': value});
+    _run('window.coursePlayer && window.coursePlayer.command($command);');
+  }
+
+  Future<void> _run(String source) async {
+    if (_disposed || !_scriptInstalled) return;
+    try {
+      await _webView?.evaluateJavascript(source: source);
+    } catch (e) {
+      log('CoursePlayerBridge js error: $e');
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _controller.removeListener(_onPlayerChange);
+    _messageTimer?.cancel();
+    captionMode.dispose();
+    qualityLevels.dispose();
+    selectedQuality.dispose();
+    playingQuality.dispose();
+    zoomScale.dispose();
+    controlsVisible.dispose();
+    message.dispose();
+  }
+
+  // ---------------- JavaScript ----------------
+
+  /// Captions aur quality ka asli kaam. Yahi code iframe ke andar chalta hai,
+  /// aur agar wahan na chal paye (purana WebView) to bahar wale page me.
+  static const String _coreScript = r'''
+  function createCourseCore(getPlayer, send) {
+    var timer = null, captionResult = '';
+
+    function call(name) {
+      try {
+        var p = getPlayer();
+        if (!p || typeof p[name] !== 'function') return undefined;
+        return p[name].apply(p, Array.prototype.slice.call(arguments, 1));
+      } catch (e) { return undefined; }
+    }
+
+    function sendState() {
+      send({
+        levels: call('getAvailableQualityLevels') || [],
+        quality: call('getPlaybackQuality') || '',
+        captionResult: captionResult
+      });
+    }
+
+    function pickTrack(mode) {
+      var list = call('getOption', 'captions', 'tracklist', { includeAsr: true });
+      if (!Array.isArray(list) || !list.length) return null;
+
+      function find(test) { return list.filter(test)[0]; }
+      function isAsr(t) { return t.kind === 'asr'; }
+      function isEnglish(t) { return /^en/i.test(t.languageCode || ''); }
+
+      // asr track ki language = video me boli gayi language
+      var asr = find(isAsr);
+      var spoken = asr
+        ? find(function (t) { return !isAsr(t) && t.languageCode === asr.languageCode; }) || asr
+        : list[0];
+      if (mode !== 'english') return spoken;
+
+      var english = find(function (t) { return isEnglish(t) && !isAsr(t); }) || find(isEnglish);
+      if (english) return english;
+      return Object.assign({}, spoken, {
+        translationLanguage: { languageCode: 'en', languageName: 'English' }
+      });
+    }
+
+    function setCaption(mode) {
+      clearTimeout(timer);
+      captionResult = '';
+      if (mode === 'off') {
+        call('setOption', 'captions', 'track', {});
+        call('unloadModule', 'captions');
+        return;
+      }
+      call('loadModule', 'captions');
+      var tries = 0;
+      (function attempt() {
+        var track = pickTrack(mode);
+        if (track) {
+          call('setOption', 'captions', 'track', track);
+          captionResult = 'ok';
+          sendState();
+          // Module load hote hi YouTube apna default laga sakta hai, ek baar phir set.
+          timer = setTimeout(function () { call('setOption', 'captions', 'track', track); }, 1500);
+          return;
+        }
+        if (++tries >= 16) {
+          captionResult = 'none';
+          sendState();
+          return;
+        }
+        timer = setTimeout(attempt, 500);
+      })();
+    }
+
+    function setQuality(quality) {
+      call('setPlaybackQualityRange', quality, quality);
+      call('setPlaybackQuality', quality);
+      setTimeout(sendState, 1000);
+      setTimeout(sendState, 4000);
+    }
+
+    return function (command) {
+      if (command.action === 'caption') setCaption(command.value);
+      else if (command.action === 'quality') setQuality(command.value);
+      else sendState();
+    };
+  }
+''';
+
+  /// YouTube iframe ke andar chalne wali script.
+  static const String _frameScript =
+      '''
+(function () {
+  if (window.__courseBridge || location.pathname.indexOf('/embed/') !== 0) return;
+  window.__courseBridge = true;
+  $_coreScript
+  var run = createCourseCore(
+    function () {
+      return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    },
+    function (state) { window.parent.postMessage('course:state:' + JSON.stringify(state), '*'); }
+  );
+  window.addEventListener('message', function (e) {
+    if (e.source !== window.parent || typeof e.data !== 'string') return;
+    if (e.data.indexOf('course:command:') !== 0) return;
+    window.parent.postMessage('course:ack', '*');
+    run(JSON.parse(e.data.slice(15)));
+  });
+})();
+''';
+
+  /// youtube_player_flutter ke apne page me chalne wali script.
+  static const String _pageScript =
+      '''
+(function () {
+  if (window.coursePlayer) return;
+  $_coreScript
+  var frameReady = false;
+  function frame() { return document.getElementById('player'); }
+  function toFlutter(state) { window.flutter_inappwebview.callHandler('CoursePlayerState', state); }
+  var runHere = createCourseCore(function () { return window.player; }, toFlutter);
+
+  window.addEventListener('message', function (e) {
+    var f = frame();
+    if (!f || e.source !== f.contentWindow || typeof e.data !== 'string') return;
+    if (e.data === 'course:ack') frameReady = true;
+    else if (e.data.indexOf('course:state:') === 0) toFlutter(JSON.parse(e.data.slice(13)));
+  });
+
+  window.coursePlayer = {
+    command: function (command) {
+      var f = frame();
+      if (f && f.contentWindow) f.contentWindow.postMessage('course:command:' + JSON.stringify(command), '*');
+      if (!frameReady) setTimeout(function () { if (!frameReady) runHere(command); }, 700);
+    },
+    zoom: function (scale, x, y) {
+      var f = frame();
+      if (!f) return;
+      f.style.transformOrigin = '50% 50%';
+      f.style.willChange = scale > 1 ? 'transform' : '';
+      f.style.transform = scale > 1 ? 'translate(' + x + '%,' + y + '%) scale(' + scale + ')' : '';
+    }
+  };
+})();
+''';
+
+  /// YouTube ke quality naam -> user ko dikhne wala label.
+  static final Map<String, String> qualityLabels = UnmodifiableMapView({
+    'auto': 'Auto',
+    'highres': '4320p (8K)',
+    'hd2880': '2880p (5K)',
+    'hd2160': '2160p (4K)',
+    'hd1440': '1440p HD',
+    'hd1080': '1080p HD',
+    'hd720': '720p HD',
+    'large': '480p',
+    'medium': '360p',
+    'small': '240p',
+    'tiny': '144p',
+  });
+}

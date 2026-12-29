@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'package:eduma_app/Screen/CoursePlayerBridge.widget.dart';
+import 'package:eduma_app/config/utils/CoursePlayerBridge.dart' hide CoursePlayerBridge;
+import 'package:eduma_app/config/utils/coursePlayerBridge.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
@@ -17,6 +20,8 @@ class NewVideoPage extends StatefulWidget {
 
 class _NewVideoPageState extends State<NewVideoPage> {
   YoutubePlayerController? _controller;
+  CoursePlayerBridge? _bridge;
+  DateTime _lastProgressSave = DateTime.fromMillisecondsSinceEpoch(0);
   bool _isPlayerReady = false;
   List<Map<String, dynamic>> _comments = [];
   final TextEditingController _commentController = TextEditingController();
@@ -49,6 +54,7 @@ class _NewVideoPageState extends State<NewVideoPage> {
         controlsVisibleAtStart: true,
       ),
     )..addListener(_onPlayerStateChange);
+    _bridge = CoursePlayerBridge(_controller!);
 
     if (mounted) {
       setState(() {});
@@ -62,7 +68,11 @@ class _NewVideoPageState extends State<NewVideoPage> {
       setState(() => _isPlayerReady = true);
     }
 
-    if (_controller!.value.isPlaying) {
+    // Har 100ms par save karne se video atakta tha, ab 5 second me ek baar.
+    // Page band hone par dispose() me final position save hoti hai.
+    if (_controller!.value.isPlaying &&
+        DateTime.now().difference(_lastProgressSave).inSeconds >= 5) {
+      _lastProgressSave = DateTime.now();
       _saveProgress();
     }
   }
@@ -91,6 +101,7 @@ class _NewVideoPageState extends State<NewVideoPage> {
   @override
   void dispose() {
     _saveProgress();
+    _bridge?.dispose();
     _controller?.dispose();
     _commentController.dispose();
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
@@ -111,8 +122,9 @@ class _NewVideoPageState extends State<NewVideoPage> {
 
     return YoutubePlayerBuilder(
       // Callbacks remove kiye → flicker fix
-      player: YoutubePlayer(
+      player: CoursePlayer(
         controller: _controller!,
+        bridge: _bridge!,
         showVideoProgressIndicator: false,
         // progressIndicatorColor: Colors.red,
         progressColors: const ProgressBarColors(
