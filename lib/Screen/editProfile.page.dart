@@ -6,6 +6,7 @@ import 'package:eduma_app/config/network/api.state.dart';
 import 'package:eduma_app/config/utils/navigatorKey.dart';
 import 'package:eduma_app/config/utils/pretty.dio.dart';
 import 'package:eduma_app/data/Controller/updateProfileController.dart';
+import 'package:eduma_app/data/Model/profileModel.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -38,6 +39,54 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
     with UpdateProfile<EditProfilePage> {
   File? pickedFile;
   bool isLoading = false;
+
+  /// Backend se aayi hui profile. Isi se saare textfield fill hote hain.
+  ProfileModel? profile;
+  bool isProfileError = false;
+
+  @override
+  void initState() {
+    super.initState();
+    loadProfile();
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    emailController.dispose();
+    phoneController.dispose();
+    bioController.dispose();
+    cityController.dispose();
+    stateController.dispose();
+    countryController.dispose();
+    addressController.dispose();
+    super.dispose();
+  }
+
+  /// Screen khulte hi har baar backend se latest profile lata hai.
+  Future<void> loadProfile() async {
+    try {
+      final data = await APIStateNetwork(createDio()).profile();
+      if (!mounted) return;
+      nameController.text = data.displayName;
+      emailController.text = data.email;
+      phoneController.text = data.phone;
+      bioController.text = data.bio;
+      cityController.text = data.city;
+      stateController.text = data.state;
+      countryController.text = data.country;
+      addressController.text = data.address;
+      setState(() => profile = data);
+    } catch (e) {
+      log("Load Profile Error: $e");
+      if (mounted) setState(() => isProfileError = true);
+    }
+  }
+
+  void retryLoadProfile() {
+    setState(() => isProfileError = false);
+    loadProfile();
+  }
 
   Future<void> pickAnyFile() async {
     FilePickerResult? result = await FilePicker.platform.pickFiles(
@@ -80,8 +129,11 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
 
       // 2. Profile save API
       FormData formData = FormData.fromMap({
-        "first_name": nameController.text,
-        "last_name": "Ansari",
+        // Naam badla nahi to backend wala first name hi rahega.
+        "first_name": nameController.text == profile!.displayName
+            ? profile!.firstName
+            : nameController.text,
+        "last_name": profile!.lastName,
         "display_name": nameController.text,
         "email": emailController.text,
         "phone": phoneController.text,
@@ -90,7 +142,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
         "city": cityController.text,
         "state": stateController.text,
         "country": countryController.text,
-        "postal_code": "395006",
+        "postal_code": profile!.postalCode,
         if (pickedFile != null)
           "image": await MultipartFile.fromFile(
             pickedFile!.path,
@@ -139,8 +191,45 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
     }
   }
 
+  /// Profile aane tak loading, aur na aaye to Retry.
+  Widget _buildLoadingOrRetry() {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF001E6C),
+        foregroundColor: Colors.white,
+      ),
+      body: Center(
+        child: isProfileError
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    "Profile could not be loaded",
+                    style: GoogleFonts.roboto(
+                      fontSize: 16.sp,
+                      color: Colors.black,
+                    ),
+                  ),
+                  SizedBox(height: 12.h),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF001E6C),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: retryLoadProfile,
+                    child: const Text("Retry"),
+                  ),
+                ],
+              )
+            : const CircularProgressIndicator(color: Color(0xFF001E6C)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (profile == null) return _buildLoadingOrRetry();
     return Scaffold(
       backgroundColor: const Color(0xFF001E6C),
       body: Form(
