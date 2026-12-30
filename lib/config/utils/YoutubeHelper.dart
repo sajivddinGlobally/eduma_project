@@ -9,11 +9,22 @@
 // import 'package:hive/hive.dart';
 // import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
-// /// Caption ke 3 mode:
+// /// Caption ke mode:
 // /// off     -> captions band
 // /// auto    -> video ki apni language ke captions (YouTube auto captions bhi)
+// /// hindi   -> Hindi captions, na ho to auto-translate karke Hindi
 // /// english -> English captions, na ho to auto-translate karke English
-// enum CourseCaptionMode { off, auto, english }
+// enum CourseCaptionMode {
+//   off('Off', ''),
+//   auto('Auto', ''),
+//   hindi('Hindi', 'hi'),
+//   english('English', 'en');
+
+//   const CourseCaptionMode(this.label, this.languageCode);
+
+//   final String label;
+//   final String languageCode;
+// }
 
 // /// YouTube player ke captions, English, quality, zoom aur 10 second seek.
 // ///
@@ -23,18 +34,33 @@
 // /// YouTube player chalata hai, koi alag stream nahi nikalti.
 // class YoutubeHelper {
 //   YoutubeHelper(this._controller) {
-//     captionMode = ValueNotifier(_savedCaptionMode());
+//     captionMode = ValueNotifier(_savedCaptionMode(_captionModeKey));
+//     final language = _savedCaptionMode(_captionLanguageKey);
+//     captionLanguage = ValueNotifier(
+//       captionMode.value != CourseCaptionMode.off
+//           ? captionMode.value
+//           : language == CourseCaptionMode.off
+//           ? CourseCaptionMode.auto
+//           : language,
+//     );
 //     selectedQuality = ValueNotifier(_savedQuality());
 //     _controller.addListener(_onPlayerChange);
 //   }
 
 //   static const String _captionModeKey = 'player_caption_mode';
+//   static const String _captionLanguageKey = 'player_caption_language';
 //   static const String _qualityKey = 'player_quality';
 //   static const double maxZoom = 4.0;
 
 //   final YoutubePlayerController _controller;
 
 //   late final ValueNotifier<CourseCaptionMode> captionMode;
+
+//   /// Chuni hui caption language. CC off karne par bhi yaad rehti hai.
+//   late final ValueNotifier<CourseCaptionMode> captionLanguage;
+
+//   /// Is video me jin languages ke captions pehle se hain (hi, en...).
+//   final ValueNotifier<List<String>> captionTracks = ValueNotifier(const []);
 
 //   /// Is video me jo quality available hain (YouTube ke naam: hd720, large...).
 //   final ValueNotifier<List<String>> qualityLevels = ValueNotifier(const []);
@@ -134,6 +160,10 @@
 //     if (quality is String && quality.isNotEmpty) {
 //       playingQuality.value = quality;
 //     }
+//     final tracks = state['captionTracks'];
+//     if (tracks is List && tracks.isNotEmpty) {
+//       captionTracks.value = tracks.map((e) => e.toString()).toList();
+//     }
 //     final ratio = state['ratio'];
 //     if (ratio is num && ratio > 0) {
 //       // 426x240 jaise size me ratio thoda idhar udhar hota hai, use 16:9 hi mano.
@@ -148,49 +178,44 @@
 
 //   // ---------------- Captions + English translation ----------------
 
-//   /// CC button: captions on/off.
+//   /// CC button: captions on/off. On karne par pichhli chuni hui language aati hai.
 //   void toggleCaptions() {
-//     _setCaptionMode(
+//     setCaptionMode(
 //       captionMode.value == CourseCaptionMode.off
-//           ? CourseCaptionMode.auto
+//           ? captionLanguage.value
 //           : CourseCaptionMode.off,
 //     );
 //   }
 
-//   /// English button: captions English me on/off.
-//   void toggleEnglish() {
-//     _setCaptionMode(
-//       captionMode.value == CourseCaptionMode.english
-//           ? CourseCaptionMode.auto
-//           : CourseCaptionMode.english,
-//     );
-//   }
-
-//   void _setCaptionMode(CourseCaptionMode mode) {
+//   /// Language list se: Off, Auto, Hindi ya English.
+//   void setCaptionMode(CourseCaptionMode mode) {
 //     captionMode.value = mode;
+//     if (mode != CourseCaptionMode.off) captionLanguage.value = mode;
 //     _captionAskedByUser = mode != CourseCaptionMode.off;
 //     if (Hive.isBoxOpen('userBox')) {
-//       Hive.box('userBox').put(_captionModeKey, mode.name);
+//       Hive.box('userBox')
+//         ..put(_captionModeKey, mode.name)
+//         ..put(_captionLanguageKey, captionLanguage.value.name);
 //     }
-//     switch (mode) {
-//       case CourseCaptionMode.off:
-//         showMessage('Captions off');
-//         break;
-//       case CourseCaptionMode.auto:
-//         showMessage('Auto captions on');
-//         break;
-//       case CourseCaptionMode.english:
-//         showMessage('Captions in English');
-//         break;
-//     }
+//     showMessage(
+//       mode == CourseCaptionMode.off
+//           ? 'Captions off'
+//           : 'Captions: ${mode.label}',
+//     );
 //     _sendCaptionMode();
 //   }
 
+//   /// Is language ke captions video me nahi hain, YouTube translate karega.
+//   bool isAutoTranslated(CourseCaptionMode mode) =>
+//       mode.languageCode.isNotEmpty &&
+//       captionTracks.value.isNotEmpty &&
+//       !captionTracks.value.any((code) => code.startsWith(mode.languageCode));
+
 //   void _sendCaptionMode() => _command('caption', captionMode.value.name);
 
-//   static CourseCaptionMode _savedCaptionMode() {
+//   static CourseCaptionMode _savedCaptionMode(String key) {
 //     if (!Hive.isBoxOpen('userBox')) return CourseCaptionMode.auto;
-//     final saved = Hive.box('userBox').get(_captionModeKey);
+//     final saved = Hive.box('userBox').get(key);
 //     return CourseCaptionMode.values.firstWhere(
 //       (mode) => mode.name == saved,
 //       orElse: () => CourseCaptionMode.auto,
@@ -322,6 +347,8 @@
 //     _seekTimer?.cancel();
 //     seekFeedback.dispose();
 //     captionMode.dispose();
+//     captionLanguage.dispose();
+//     captionTracks.dispose();
 //     qualityLevels.dispose();
 //     selectedQuality.dispose();
 //     playingQuality.dispose();
@@ -337,7 +364,11 @@
 //   /// aur agar wahan na chal paye (purana WebView) to bahar wale page me.
 //   static const String _coreScript = r'''
 //   function createCourseCore(getPlayer, send) {
-//     var timer = null, captionResult = '';
+//     var timer = null, captionResult = '', captionTracks = [];
+//     var LANGUAGES = {
+//       hindi: { languageCode: 'hi', languageName: 'Hindi' },
+//       english: { languageCode: 'en', languageName: 'English' }
+//     };
 
 //     function call(name) {
 //       try {
@@ -353,6 +384,7 @@
 //         ratio: video && video.videoHeight ? video.videoWidth / video.videoHeight : 0,
 //         levels: call('getAvailableQualityLevels') || [],
 //         quality: call('getPlaybackQuality') || '',
+//         captionTracks: captionTracks,
 //         captionResult: captionResult
 //       });
 //     }
@@ -360,23 +392,23 @@
 //     function pickTrack(mode) {
 //       var list = call('getOption', 'captions', 'tracklist', { includeAsr: true });
 //       if (!Array.isArray(list) || !list.length) return null;
+//       captionTracks = list.map(function (t) { return t.languageCode || ''; });
 
 //       function find(test) { return list.filter(test)[0]; }
 //       function isAsr(t) { return t.kind === 'asr'; }
-//       function isEnglish(t) { return /^en/i.test(t.languageCode || ''); }
 
 //       // asr track ki language = video me boli gayi language
 //       var asr = find(isAsr);
 //       var spoken = asr
 //         ? find(function (t) { return !isAsr(t) && t.languageCode === asr.languageCode; }) || asr
 //         : list[0];
-//       if (mode !== 'english') return spoken;
+//       var language = LANGUAGES[mode];
+//       if (!language) return spoken;
 
-//       var english = find(function (t) { return isEnglish(t) && !isAsr(t); }) || find(isEnglish);
-//       if (english) return english;
-//       return Object.assign({}, spoken, {
-//         translationLanguage: { languageCode: 'en', languageName: 'English' }
-//       });
+//       // Pehle us language ke asli captions, na ho to YouTube se translate.
+//       function isWanted(t) { return (t.languageCode || '').toLowerCase().indexOf(language.languageCode) === 0; }
+//       var ready = find(function (t) { return isWanted(t) && !isAsr(t); }) || find(isWanted);
+//       return ready || Object.assign({}, spoken, { translationLanguage: language });
 //     }
 
 //     function setCaption(mode) {
@@ -567,6 +599,19 @@ enum CourseCaptionMode {
   final String languageCode;
 }
 
+/// Video ki awaaz. Hindi / English tabhi chalti hai jab YouTube par us video
+/// me us language ka audio track ho (YouTube auto dubbing ya khud upload kiya).
+enum CourseSound {
+  original('Original', ''),
+  hindi('Hindi', 'hi'),
+  english('English', 'en');
+
+  const CourseSound(this.label, this.languageCode);
+
+  final String label;
+  final String languageCode;
+}
+
 /// YouTube player ke captions, English, quality, zoom aur 10 second seek.
 ///
 /// youtube_player_flutter me caption track, English translation, quality aur
@@ -584,13 +629,15 @@ class YoutubeHelper {
           ? CourseCaptionMode.auto
           : language,
     );
-    selectedQuality = ValueNotifier(_savedQuality());
     _controller.addListener(_onPlayerChange);
   }
 
-  static const String _captionModeKey = 'player_caption_mode';
-  static const String _captionLanguageKey = 'player_caption_language';
-  static const String _qualityKey = 'player_quality';
+  // Video khulne par YouTube jaisa:
+  // Sound   -> hamesha Original
+  // Quality -> hamesha Auto
+  // Caption -> pehli baar Off, uske baad user ki pichhli choice
+  static const String _captionModeKey = 'player_cc_mode';
+  static const String _captionLanguageKey = 'player_cc_language';
   static const double maxZoom = 4.0;
 
   final YoutubePlayerController _controller;
@@ -603,11 +650,23 @@ class YoutubeHelper {
   /// Is video me jin languages ke captions pehle se hain (hi, en...).
   final ValueNotifier<List<String>> captionTracks = ValueNotifier(const []);
 
+  /// Is video ke liye chuni hui awaaz.
+  final ValueNotifier<CourseSound> sound = ValueNotifier(CourseSound.original);
+
+  /// Is video me jin languages ki awaaz hai (hi, en...). Khali = abhi pata nahi.
+  final ValueNotifier<List<String>> soundLanguages = ValueNotifier(const []);
+
+  /// YouTube se awaaz ki jaankari aa gayi ya nahi.
+  final ValueNotifier<bool> soundChecked = ValueNotifier(false);
+
+  /// Video kis language me hai (hi, en...). Khali = abhi pata nahi.
+  final ValueNotifier<String> videoLanguage = ValueNotifier('');
+
   /// Is video me jo quality available hain (YouTube ke naam: hd720, large...).
   final ValueNotifier<List<String>> qualityLevels = ValueNotifier(const []);
 
-  /// User ne jo quality chuni hai. Agli video me bhi yahi lagti hai.
-  late final ValueNotifier<String> selectedQuality;
+  /// User ne is video ke liye jo quality chuni hai.
+  final ValueNotifier<String> selectedQuality = ValueNotifier('auto');
 
   /// YouTube abhi sach me jo quality chala raha hai.
   final ValueNotifier<String> playingQuality = ValueNotifier('');
@@ -635,6 +694,7 @@ class YoutubeHelper {
   bool _scriptInstalled = false;
   bool _startSettingsApplied = false;
   bool _captionAskedByUser = false;
+  bool _soundAskedByUser = false;
   bool _zoomSending = false;
   bool _zoomPending = false;
   bool _disposed = false;
@@ -658,9 +718,10 @@ class YoutubeHelper {
       _startSettingsApplied = true;
       refreshState();
       _sendCaptionMode();
-      if (selectedQuality.value != 'auto') {
-        _command('quality', selectedQuality.value);
-      }
+      // YouTube phone ki language dekhkar khud dubbed awaaz ya purani quality
+      // laga sakta hai, isliye shuru me Original aur Auto pakka karte hain.
+      _command('quality', selectedQuality.value);
+      _command('sound', sound.value.name);
     }
 
     controlsVisible.value = value.isControlsVisible;
@@ -705,6 +766,24 @@ class YoutubeHelper {
     if (tracks is List && tracks.isNotEmpty) {
       captionTracks.value = tracks.map((e) => e.toString()).toList();
     }
+    final languages = state['soundLanguages'];
+    if (languages is List && languages.isNotEmpty) {
+      soundLanguages.value = languages.map((e) => e.toString()).toList();
+    }
+    if (state['soundChecked'] == true) soundChecked.value = true;
+    final language = state['videoLanguage'];
+    if (language is String && language.isNotEmpty) {
+      videoLanguage.value = language;
+    }
+    if (state['soundResult'] == 'none' &&
+        state['sound'] == sound.value.name &&
+        sound.value != CourseSound.original) {
+      // Is video me ye awaaz nahi hai, original chalti rahegi.
+      if (_soundAskedByUser) {
+        showMessage('${sound.value.label} sound not available');
+      }
+      sound.value = CourseSound.original;
+    }
     final ratio = state['ratio'];
     if (ratio is num && ratio > 0) {
       // 426x240 jaise size me ratio thoda idhar udhar hota hai, use 16:9 hi mano.
@@ -741,9 +820,54 @@ class YoutubeHelper {
     showMessage(
       mode == CourseCaptionMode.off
           ? 'Captions off'
-          : 'Captions: ${mode.label}',
+          : 'Captions: ${captionLabel(mode)}',
     );
     _sendCaptionMode();
+  }
+
+  /// Hindi video me "Auto" aur "Hindi" ek hi cheez hain (English me bhi aise
+  /// hi), isliye YouTube jaisi ek hi line dikhate hain.
+  bool _isVideoLanguage(String code) =>
+      code.isNotEmpty && code == videoLanguage.value;
+
+  List<CourseCaptionMode> get captionOptions => CourseCaptionMode.values
+      .where((mode) => !_isVideoLanguage(mode.languageCode))
+      .toList();
+
+  bool isCaptionSelected(CourseCaptionMode mode) =>
+      mode == captionMode.value ||
+      (mode == CourseCaptionMode.auto &&
+          _isVideoLanguage(captionMode.value.languageCode));
+
+  /// Auto ki jagah video ki language ka naam, jaise "Hindi".
+  String captionLabel(CourseCaptionMode mode) {
+    if (mode != CourseCaptionMode.auto) return mode.label;
+    return CourseCaptionMode.values
+        .firstWhere(
+          (other) => _isVideoLanguage(other.languageCode),
+          orElse: () => mode,
+        )
+        .label;
+  }
+
+  List<CourseSound> get soundOptions => CourseSound.values
+      .where((value) => !_isVideoLanguage(value.languageCode))
+      .toList();
+
+  bool isSoundSelected(CourseSound value) =>
+      value == sound.value ||
+      (value == CourseSound.original &&
+          _isVideoLanguage(sound.value.languageCode));
+
+  /// Original ke saath video ki language, jaise "Hindi (original)".
+  String soundLabel(CourseSound value) {
+    if (value != CourseSound.original) return value.label;
+    for (final other in CourseSound.values) {
+      if (_isVideoLanguage(other.languageCode)) {
+        return '${other.label} (original)';
+      }
+    }
+    return value.label;
   }
 
   /// Is language ke captions video me nahi hain, YouTube translate karega.
@@ -754,12 +878,16 @@ class YoutubeHelper {
 
   void _sendCaptionMode() => _command('caption', captionMode.value.name);
 
+  /// Video khulte hi captions dikhane hain ya nahi.
+  static bool get captionsOnAtStart =>
+      _savedCaptionMode(_captionModeKey) != CourseCaptionMode.off;
+
   static CourseCaptionMode _savedCaptionMode(String key) {
-    if (!Hive.isBoxOpen('userBox')) return CourseCaptionMode.auto;
+    if (!Hive.isBoxOpen('userBox')) return CourseCaptionMode.off;
     final saved = Hive.box('userBox').get(key);
     return CourseCaptionMode.values.firstWhere(
       (mode) => mode.name == saved,
-      orElse: () => CourseCaptionMode.auto,
+      orElse: () => CourseCaptionMode.off,
     );
   }
 
@@ -767,19 +895,23 @@ class YoutubeHelper {
 
   void setQuality(String quality) {
     selectedQuality.value = quality;
-    if (Hive.isBoxOpen('userBox')) {
-      Hive.box('userBox').put(_qualityKey, quality);
-    }
     _command('quality', quality);
   }
 
-  static String _savedQuality() {
-    if (!Hive.isBoxOpen('userBox')) return 'auto';
-    final saved = Hive.box('userBox').get(_qualityKey);
-    return qualityLabels.containsKey(saved) ? saved as String : 'auto';
+  void refreshState() => _command('state', '');
+
+  // ---------------- Sound (audio track) ----------------
+
+  void setSound(CourseSound value) {
+    sound.value = value;
+    _soundAskedByUser = true;
+    showMessage('Sound: ${soundLabel(value)}');
+    _command('sound', value.name);
   }
 
-  void refreshState() => _command('state', '');
+  bool isSoundAvailable(CourseSound value) =>
+      value == CourseSound.original ||
+      soundLanguages.value.contains(value.languageCode);
 
   // ---------------- Double tap seek ----------------
 
@@ -890,6 +1022,10 @@ class YoutubeHelper {
     captionMode.dispose();
     captionLanguage.dispose();
     captionTracks.dispose();
+    sound.dispose();
+    soundLanguages.dispose();
+    soundChecked.dispose();
+    videoLanguage.dispose();
     qualityLevels.dispose();
     selectedQuality.dispose();
     playingQuality.dispose();
@@ -906,6 +1042,7 @@ class YoutubeHelper {
   static const String _coreScript = r'''
   function createCourseCore(getPlayer, send) {
     var timer = null, captionResult = '', captionTracks = [];
+    var spokenLanguage = '', sound = 'original', soundResult = '', soundTimer = null, firstTrack = null;
     var LANGUAGES = {
       hindi: { languageCode: 'hi', languageName: 'Hindi' },
       english: { languageCode: 'en', languageName: 'English' }
@@ -926,8 +1063,102 @@ class YoutubeHelper {
         levels: call('getAvailableQualityLevels') || [],
         quality: call('getPlaybackQuality') || '',
         captionTracks: captionTracks,
+        soundLanguages: soundLanguages(),
+        soundChecked: isPlayerLoaded(),
+        videoLanguage: videoLanguage(),
+        sound: sound,
+        soundResult: soundResult,
         captionResult: captionResult
       });
+    }
+
+    // Video load hone ke baad hi awaaz ki jaankari pakki hoti hai.
+    function isPlayerLoaded() {
+      var quality = call('getPlaybackQuality');
+      return !!quality && quality !== 'unknown';
+    }
+
+    // Captions off hon tab bhi video ki boli gayi language pata chale.
+    function readSpokenLanguage() {
+      if (spokenLanguage) return;
+      try {
+        var list = call('getPlayerResponse').captions.playerCaptionsTracklistRenderer.captionTracks;
+        var asr = list.filter(function (t) { return t.kind === 'asr'; })[0];
+        if (asr) spokenLanguage = shortCode(asr.languageCode);
+      } catch (e) {}
+    }
+
+    function shortCode(code) { return (code || '').toLowerCase().split('-')[0]; }
+
+    // Har audio track me "hi.4" jaisi id hoti hai: language + type (4 = original).
+    function trackInfo(track) {
+      var id = '';
+      (function scan(value, depth) {
+        if (!value || depth > 3) return;
+        Object.keys(value).forEach(function (key) {
+          if (id) return;
+          var v;
+          try { v = value[key]; } catch (e) { return; }
+          if (typeof v === 'string' && /^[a-z]{2,3}(-[a-z0-9]+)*\.\d+/i.test(v)) id = v;
+          else if (v && typeof v === 'object') scan(v, depth + 1);
+        });
+      })(track, 0);
+      var parts = id.split('.');
+      return { track: track, language: shortCode(parts[0]), type: parseInt(parts[1], 10) || 0 };
+    }
+
+    function audioTracks() {
+      var list = call('getAvailableAudioTracks');
+      if (!Array.isArray(list)) return [];
+      if (!firstTrack) firstTrack = call('getAudioTrack') || null;
+      return list.map(trackInfo);
+    }
+
+    function soundLanguages() {
+      readSpokenLanguage();
+      var codes = audioTracks().map(function (t) { return t.language; }).concat(spokenLanguage);
+      return codes.filter(function (code, i) { return code && codes.indexOf(code) === i; });
+    }
+
+    function videoLanguage() {
+      readSpokenLanguage();
+      var original = audioTracks().filter(function (t) { return t.type === 4; })[0];
+      return (original && original.language) || spokenLanguage;
+    }
+
+    function setSound(value) {
+      clearTimeout(soundTimer);
+      var previous = sound;
+      sound = value;
+      soundResult = '';
+      var language = LANGUAGES[value], tries = 0;
+      (function attempt() {
+        var tracks = audioTracks();
+        var original = tracks.filter(function (t) { return t.type === 4; })[0];
+        var target;
+        if (!language) {
+          target = original ? original.track : firstTrack;
+          if (previous === 'original' && !target) return;
+        } else {
+          // 2 = descriptive audio, use nahi lena.
+          var matches = tracks.filter(function (t) { return t.language === language.languageCode && t.type !== 2; });
+          var best = matches.filter(function (t) { return t.type === 4; })[0] || matches[0];
+          target = best && best.track;
+        }
+        if (target) {
+          var current = trackInfo(call('getAudioTrack')), wanted = trackInfo(target);
+          var same = target === current.track ||
+            (wanted.language && wanted.language === current.language && wanted.type === current.type);
+          if (!same) call('setAudioTrack', target);
+          soundResult = 'ok';
+          setTimeout(sendState, 1000);
+          return;
+        }
+        // Video pehle se isi language me hai to original hi sahi hai.
+        if (language && spokenLanguage === language.languageCode) { soundResult = 'ok'; sendState(); return; }
+        if (++tries >= 12) { soundResult = language ? 'none' : ''; sendState(); return; }
+        soundTimer = setTimeout(attempt, 500);
+      })();
     }
 
     function pickTrack(mode) {
@@ -940,6 +1171,7 @@ class YoutubeHelper {
 
       // asr track ki language = video me boli gayi language
       var asr = find(isAsr);
+      if (asr) spokenLanguage = shortCode(asr.languageCode);
       var spoken = asr
         ? find(function (t) { return !isAsr(t) && t.languageCode === asr.languageCode; }) || asr
         : list[0];
@@ -956,8 +1188,13 @@ class YoutubeHelper {
       clearTimeout(timer);
       captionResult = '';
       if (mode === 'off') {
-        call('setOption', 'captions', 'track', {});
-        call('unloadModule', 'captions');
+        var turnOff = function () {
+          call('setOption', 'captions', 'track', {});
+          call('unloadModule', 'captions');
+        };
+        turnOff();
+        // Video shuru hote waqt YouTube captions dobara laga sakta hai.
+        timer = setTimeout(turnOff, 1500);
         return;
       }
       call('loadModule', 'captions');
@@ -1008,6 +1245,7 @@ class YoutubeHelper {
     return function (command) {
       if (command.action === 'caption') setCaption(command.value);
       else if (command.action === 'quality') setQuality(command.value);
+      else if (command.action === 'sound') setSound(command.value);
       else sendState();
     };
   }

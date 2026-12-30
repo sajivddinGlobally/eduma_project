@@ -30,7 +30,7 @@ class VideoSession {
           loop: false,
           isLive: false,
           forceHD: false,
-          enableCaption: true,
+          enableCaption: YoutubeHelper.captionsOnAtStart,
           hideControls: false,
           controlsVisibleAtStart: true,
         ),

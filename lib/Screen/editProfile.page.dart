@@ -135,7 +135,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
             : nameController.text,
         "last_name": profile!.lastName,
         "display_name": nameController.text,
-        "email": emailController.text,
+        // Email app se badalna band hai, backend wala hi wapas jata hai.
+        "email": profile!.email,
         "phone": phoneController.text,
         "bio": bioController.text,
         "address": addressController.text,
@@ -189,6 +190,31 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
         setState(() => isLoading = false);
       }
     }
+  }
+
+  /// Nayi chuni hui photo, nahi to backend wali photo.
+  Widget _buildAvatar() {
+    final size = 100.w;
+    final placeholder = ColoredBox(
+      color: Colors.grey.shade300,
+      child: Icon(Icons.person, size: 50.w, color: Colors.white),
+    );
+    return ClipOval(
+      child: SizedBox.square(
+        dimension: size,
+        child: pickedFile != null
+            ? Image.file(pickedFile!, fit: BoxFit.cover)
+            : profile!.avatarUrl.isEmpty
+            ? placeholder
+            : Image.network(
+                profile!.avatarUrl,
+                fit: BoxFit.cover,
+                loadingBuilder: (context, child, progress) =>
+                    progress == null ? child : placeholder,
+                errorBuilder: (_, _, _) => placeholder,
+              ),
+      ),
+    );
   }
 
   /// Profile aane tak loading, aur na aaye to Retry.
@@ -291,6 +317,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Center(child: _buildAvatar()),
+                      SizedBox(height: 20.h),
                       ProfileBody(
                         name: "You are a",
                         controller: nameController,
@@ -301,6 +329,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
                         name: "Email",
                         controller: emailController,
                         type: TextInputType.emailAddress,
+                        readOnly: true,
                       ),
                       SizedBox(height: 20.h),
                       ProfileBody(
@@ -378,13 +407,18 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage>
                                         ),
                                       ),
                                     )
-                                  : Padding(
-                                      padding: EdgeInsets.only(left: 10.w),
-                                      child: Text(
-                                        "Picked File: ${pickedFile!.path.split('/').last}",
-                                        style: GoogleFonts.roboto(
-                                          fontSize: 12.sp,
-                                          fontWeight: FontWeight.w500,
+                                  : Expanded(
+                                      child: Padding(
+                                        padding: EdgeInsets.only(
+                                          left: 10.w,
+                                          right: 10.w,
+                                        ),
+                                        child: Text(
+                                          "Picked File: ${pickedFile!.path.split('/').last}",
+                                          style: GoogleFonts.roboto(
+                                            fontSize: 12.sp,
+                                            fontWeight: FontWeight.w500,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -484,12 +518,16 @@ class ProfileBody extends StatelessWidget {
   final TextInputType type;
   final int? maxLength;
 
+  /// true = sirf dikhega, badal nahi sakte.
+  final bool readOnly;
+
   const ProfileBody({
     super.key,
     required this.name,
     required this.controller,
     required this.type,
     this.maxLength,
+    this.readOnly = false,
   });
 
   @override
@@ -510,7 +548,15 @@ class ProfileBody extends StatelessWidget {
           maxLength: maxLength,
           keyboardType: type,
           controller: controller,
+          readOnly: readOnly,
+          canRequestFocus: !readOnly,
+          style: readOnly ? TextStyle(color: Colors.grey.shade600) : null,
           decoration: InputDecoration(
+            filled: readOnly,
+            fillColor: Colors.grey.shade200,
+            suffixIcon: readOnly
+                ? Icon(Icons.lock_outline, color: Colors.grey.shade600)
+                : null,
             counterText: "",
             contentPadding: EdgeInsets.only(
               left: 20.w,
@@ -536,6 +582,7 @@ class ProfileBody extends StatelessWidget {
             ),
           ),
           validator: (value) {
+            if (readOnly) return null;
             if (value == null || value.isEmpty) {
               return "$name is required";
             }

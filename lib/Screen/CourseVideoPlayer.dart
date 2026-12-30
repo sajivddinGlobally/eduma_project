@@ -4,7 +4,7 @@
 // import 'package:google_fonts/google_fonts.dart';
 // import 'package:youtube_player_flutter/youtube_player_flutter.dart';
 
-// /// Purana [YoutubePlayer] hi hai, bas upar CC / English / Quality / Zoom ke
+// /// Purana [YoutubePlayer] hi hai, bas upar Caption language / CC / Quality / Zoom ke
 // /// button aur pinch zoom add kiya hai.
 // ///
 // /// YoutubePlayer ko extend isliye kiya hai kyunki fullscreen me
@@ -104,7 +104,7 @@
 //             builder: (context, mode, _) => Row(
 //               mainAxisSize: MainAxisSize.min,
 //               children: [
-//                 _englishButton(mode == CourseCaptionMode.english),
+//                 _languageButton(mode != CourseCaptionMode.off),
 //                 const SizedBox(width: 4),
 //                 _button(
 //                   icon: mode == CourseCaptionMode.off
@@ -151,31 +151,44 @@
 //     );
 //   }
 
-//   /// "English" likha hua button. Red = captions English me aa rahe hain.
-//   Widget _englishButton(bool active) {
+//   /// Caption ki chuni hui language dikhata hai, tap karne par list khulti hai.
+//   Widget _languageButton(bool active) {
 //     return Tooltip(
-//       message: 'Show captions in English',
+//       message: 'Caption language',
 //       child: InkWell(
-//         onTap: _helper.toggleEnglish,
+//         onTap: _openCaptionSheet,
 //         borderRadius: BorderRadius.circular(20),
 //         child: SizedBox(
 //           height: 40,
 //           child: Center(
 //             widthFactor: 1,
 //             child: Container(
-//               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+//               padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
 //               decoration: BoxDecoration(
 //                 color: active ? Colors.red : Colors.black45,
 //                 borderRadius: BorderRadius.circular(20),
 //                 border: Border.all(color: active ? Colors.red : Colors.white),
 //               ),
-//               child: Text(
-//                 'English',
-//                 style: GoogleFonts.inter(
-//                   color: Colors.white,
-//                   fontSize: 12,
-//                   fontWeight: FontWeight.w600,
-//                 ),
+//               child: Row(
+//                 mainAxisSize: MainAxisSize.min,
+//                 children: [
+//                   ValueListenableBuilder<CourseCaptionMode>(
+//                     valueListenable: _helper.captionLanguage,
+//                     builder: (context, language, _) => Text(
+//                       language.label,
+//                       style: GoogleFonts.inter(
+//                         color: Colors.white,
+//                         fontSize: 12,
+//                         fontWeight: FontWeight.w600,
+//                       ),
+//                     ),
+//                   ),
+//                   const Icon(
+//                     Icons.arrow_drop_down,
+//                     color: Colors.white,
+//                     size: 18,
+//                   ),
+//                 ],
 //               ),
 //             ),
 //           ),
@@ -268,6 +281,12 @@
 
 //   void _openQualitySheet() {
 //     _helper.refreshState();
+//     _openSheet(_QualitySheet(helper: _helper));
+//   }
+
+//   void _openCaptionSheet() => _openSheet(_CaptionSheet(helper: _helper));
+
+//   void _openSheet(Widget sheet) {
 //     showModalBottomSheet<void>(
 //       context: context,
 //       isScrollControlled: true,
@@ -279,7 +298,7 @@
 //       shape: const RoundedRectangleBorder(
 //         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
 //       ),
-//       builder: (_) => _QualitySheet(helper: _helper),
+//       builder: (_) => sheet,
 //     );
 //   }
 
@@ -362,6 +381,74 @@
 //             ),
 //           );
 //         },
+//       ),
+//     );
+//   }
+// }
+
+// /// YouTube jaisi caption list: Off, Auto, Hindi, English.
+// class _CaptionSheet extends StatelessWidget {
+//   const _CaptionSheet({required this.helper});
+
+//   final YoutubeHelper helper;
+
+//   String? _hint(CourseCaptionMode mode) {
+//     if (mode == CourseCaptionMode.auto) return 'Same language as the video';
+//     return helper.isAutoTranslated(mode) ? 'Auto-translated' : null;
+//   }
+
+//   @override
+//   Widget build(BuildContext context) {
+//     return SafeArea(
+//       child: ListenableBuilder(
+//         listenable: Listenable.merge([
+//           helper.captionMode,
+//           helper.captionTracks,
+//         ]),
+//         builder: (context, _) => ListView(
+//           shrinkWrap: true,
+//           padding: const EdgeInsets.symmetric(vertical: 12),
+//           children: [
+//             Padding(
+//               padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+//               child: Text(
+//                 'Captions',
+//                 style: GoogleFonts.inter(
+//                   fontSize: 15,
+//                   fontWeight: FontWeight.bold,
+//                   color: Colors.black,
+//                 ),
+//               ),
+//             ),
+//             for (final mode in CourseCaptionMode.values)
+//               ListTile(
+//                 dense: true,
+//                 leading: Icon(
+//                   Icons.check,
+//                   color: mode == helper.captionMode.value
+//                       ? const Color(0xFF001E6C)
+//                       : Colors.transparent,
+//                 ),
+//                 title: Text(
+//                   mode.label,
+//                   style: GoogleFonts.inter(fontSize: 14, color: Colors.black),
+//                 ),
+//                 subtitle: _hint(mode) == null
+//                     ? null
+//                     : Text(
+//                         _hint(mode)!,
+//                         style: GoogleFonts.inter(
+//                           fontSize: 12,
+//                           color: Colors.grey,
+//                         ),
+//                       ),
+//                 onTap: () {
+//                   helper.setCaptionMode(mode);
+//                   Navigator.pop(context);
+//                 },
+//               ),
+//           ],
+//         ),
 //       ),
 //     );
 //   }
@@ -604,6 +691,15 @@ class _CourseVideoPlayerState extends State<YoutubePlayer> {
               ],
             ),
           ),
+          ValueListenableBuilder<CourseSound>(
+            valueListenable: _helper.sound,
+            builder: (context, sound, _) => _button(
+              icon: Icons.record_voice_over,
+              tooltip: 'Sound language',
+              active: sound != CourseSound.original,
+              onTap: _openSoundSheet,
+            ),
+          ),
           _button(
             icon: Icons.settings,
             tooltip: 'Video quality',
@@ -659,10 +755,13 @@ class _CourseVideoPlayerState extends State<YoutubePlayer> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  ValueListenableBuilder<CourseCaptionMode>(
-                    valueListenable: _helper.captionLanguage,
-                    builder: (context, language, _) => Text(
-                      language.label,
+                  ListenableBuilder(
+                    listenable: Listenable.merge([
+                      _helper.captionLanguage,
+                      _helper.videoLanguage,
+                    ]),
+                    builder: (context, _) => Text(
+                      _helper.captionLabel(_helper.captionLanguage.value),
                       style: GoogleFonts.inter(
                         color: Colors.white,
                         fontSize: 12,
@@ -771,6 +870,11 @@ class _CourseVideoPlayerState extends State<YoutubePlayer> {
     _openSheet(_QualitySheet(helper: _helper));
   }
 
+  void _openSoundSheet() {
+    _helper.refreshState();
+    _openSheet(_SoundSheet(helper: _helper));
+  }
+
   void _openCaptionSheet() => _openSheet(_CaptionSheet(helper: _helper));
 
   void _openSheet(Widget sheet) {
@@ -854,7 +958,7 @@ class _CourseVideoPlayerState extends State<YoutubePlayer> {
           return Align(
             alignment: Alignment.topLeft,
             child: Container(
-              margin: const EdgeInsets.only(left: 8, top: 12),
+              margin: const EdgeInsets.only(left: 8, top: 54),
               constraints: const BoxConstraints(maxWidth: 130),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
@@ -869,6 +973,78 @@ class _CourseVideoPlayerState extends State<YoutubePlayer> {
           );
         },
       ),
+    );
+  }
+}
+
+/// YouTube ke "Audio track" jaisi list: Original, Hindi, English.
+class _SoundSheet extends StatelessWidget {
+  const _SoundSheet({required this.helper});
+
+  final YoutubeHelper helper;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          helper.sound,
+          helper.soundLanguages,
+          helper.soundChecked,
+          helper.videoLanguage,
+        ]),
+        builder: (context, _) => ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text(
+                'Sound',
+                style: GoogleFonts.inter(
+                  fontSize: 15,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.black,
+                ),
+              ),
+            ),
+            for (final sound in helper.soundOptions) _tile(context, sound),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(BuildContext context, CourseSound sound) {
+    final available = helper.isSoundAvailable(sound);
+    return ListTile(
+      dense: true,
+      enabled: available,
+      leading: Icon(
+        Icons.check,
+        color: helper.isSoundSelected(sound)
+            ? const Color(0xFF001E6C)
+            : Colors.transparent,
+      ),
+      title: Text(
+        helper.soundLabel(sound),
+        style: GoogleFonts.inter(
+          fontSize: 14,
+          color: available ? Colors.black : Colors.grey,
+        ),
+      ),
+      subtitle: available
+          ? null
+          : Text(
+              helper.soundChecked.value
+                  ? 'Not available for this video'
+                  : 'Checking...',
+              style: GoogleFonts.inter(fontSize: 12, color: Colors.grey),
+            ),
+      onTap: () {
+        helper.setSound(sound);
+        Navigator.pop(context);
+      },
     );
   }
 }
@@ -891,6 +1067,7 @@ class _CaptionSheet extends StatelessWidget {
         listenable: Listenable.merge([
           helper.captionMode,
           helper.captionTracks,
+          helper.videoLanguage,
         ]),
         builder: (context, _) => ListView(
           shrinkWrap: true,
@@ -907,17 +1084,17 @@ class _CaptionSheet extends StatelessWidget {
                 ),
               ),
             ),
-            for (final mode in CourseCaptionMode.values)
+            for (final mode in helper.captionOptions)
               ListTile(
                 dense: true,
                 leading: Icon(
                   Icons.check,
-                  color: mode == helper.captionMode.value
+                  color: helper.isCaptionSelected(mode)
                       ? const Color(0xFF001E6C)
                       : Colors.transparent,
                 ),
                 title: Text(
-                  mode.label,
+                  helper.captionLabel(mode),
                   style: GoogleFonts.inter(fontSize: 14, color: Colors.black),
                 ),
                 subtitle: _hint(mode) == null
