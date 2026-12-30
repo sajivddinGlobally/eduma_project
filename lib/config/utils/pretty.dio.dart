@@ -19,10 +19,10 @@ Dio createDio() {
   final dio = Dio();
   dio.interceptors.add(
     PrettyDioLogger(
-      requestHeader: true,
-      requestBody: true,
-      responseBody: true,
-      responseHeader: true,
+      requestHeader: false,
+      requestBody: false,
+      responseBody: false,
+      responseHeader: false,
     ),
   );
 
