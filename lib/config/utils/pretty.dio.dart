@@ -75,13 +75,6 @@ Dio createDio() {
               "Token expired, please login again",
             );
           } else {
-            // ScaffoldMessenger.of(globalContext).showSnackBar(
-            //   SnackBar(
-            //     content: Text(cleanedMessage),
-            //     backgroundColor: Colors.red,
-            //     duration: const Duration(seconds: 3),
-            //   ),
-            // );
             showErrorMessage(cleanedMessage);
           }
         } else {
@@ -102,10 +95,10 @@ Dio createWooCommerceDio() {
   final dio = Dio();
   dio.interceptors.add(
     PrettyDioLogger(
-      requestHeader: true,
-      requestBody: true,
-      responseBody: true,
-      responseHeader: true,
+      requestHeader: false,
+      requestBody: false,
+      responseBody: false,
+      responseHeader: false,
     ),
   );
 
